@@ -1,89 +1,63 @@
 # RS-L515-Docker
 
-This project provides a containerized ROS 2 solution for publishing 3D point cloud and sensor data from an Intel RealSense L515 camera.
+Containerized L515 → ZeroMQ publisher for Lexaire. Runs on the Raspberry Pi companion computer and streams RGB, depth, and IMU to the ground station over three ZMQ PUB sockets.
 
-## Overview
-This setup uses Docker to run the official realsense-ros wrapper. The configuration has been optimized to correctly handle the L515's specific parameters, such as enabling the laser emitter and aligning depth data to produce a colored point cloud.
+## Streams
 
-## Key Topics to Subscribe To
-For a project using this data, you will most likely subscribe to one of the following topics:
+| Topic | Port (default) | Payload | Encoding |
+| --- | --- | --- | --- |
+| RGB   | 5555 | BGR8 frame | JPEG (quality 85) |
+| Depth | 5556 | uint16 Z16, aligned to color | zstd-compressed raw little-endian |
+| IMU   | 5557 | accel + gyro | 3× `float32` LE (x, y, z) |
 
-- **3D Point Cloud**
-    - **Topic Name:** /camera/depth/color/points
-    - **Message Type:** sensor_msgs/msg/PointCloud2
-    - **Description:** The complete 3D point cloud with color information. This is the main data stream for 3D applications.
+Each ZMQ message is multipart:
 
-- **2D Color Image**
-    - **Topic Name:** /camera/color/image_raw
-    - **Message Type:** sensor_msgs/msg/Image
-    - **Description:** The standard 2D video feed from the camera's RGB sensor, useful for computer vision tasks or as a visual feed.
+1. **Header** — UTF-8 JSON. Includes `ts_ns` (librealsense hardware timestamp, nanoseconds), `seq` (per-stream monotonic counter), image dimensions, encoding tag, camera intrinsics, and depth scale (meters per unit).
+2. **Payload** — the binary frame, per-encoding above.
 
-## Prerequisites
-- Intel RealSense L515 Camera  
-- Docker Engine
+Sequence numbers let subscribers detect drops; hardware timestamps let subscribers reconstruct synced RGB+depth+IMU framesets on the ground station for perception and SLAM.
 
+## Build and run
 
-## Installation
-1. Clone the repository
-    ```bash
-    git clone https://github.com/9LogM/RS-L515.git
-    ```
+The publisher is built + deployed from the ground station by Lexaire's relay infrastructure (Docker remote context over SSH). You should not need to SSH to the Pi directly.
 
-2. Build the service
-    ```bash
-    docker compose build
-    ```
-  
-## Usage
-1. **Connect the Camera:**
-Plug your RealSense L515 camera into a USB 3.0 port on your computer.
+From the project root:
 
-2. **Start the Publisher:**
-Run the following command to start the container in the background.
-    ```bash
-    docker compose up -d
-    ```
-    The camera node is now running and publishing data to the ROS 2 topics.
+```bash
+DOCKER_HOST=ssh://orbis@drone.local \
+    docker compose -f RS-L515-Docker/docker-compose.yaml up -d --build
+```
 
-3. **Check the Topics (Optional):**
-To verify that data is flowing, you can "enter" the container and list the topics.
-    ```bash
-    # Enter the container
-    docker exec -it l515-pub bash
+First build takes ~30–40 minutes on a Pi 4 because librealsense is compiled from source (required — there are no prebuilt ARM wheels for L515-compatible versions). Subsequent starts reuse the image layer and come up in seconds.
 
-    # Inside the container, source ROS and list topics
-    source /opt/ros/galactic/setup.bash
-    ros2 topic list
-    ```
+## Environment variables
 
-4. **Stop the Publisher:**
-When you are finished, stop the container with:
-    ```bash
-    docker compose down
-    ```
+All optional; sensible defaults baked in.
 
-## RViz Visualization Guide
-To see the 3D point cloud, you can use RViz from inside the container.
+| Var | Default | Notes |
+| --- | --- | --- |
+| `RGB_PORT` | 5555 | ZMQ PUB port |
+| `DEPTH_PORT` | 5556 | ZMQ PUB port |
+| `IMU_PORT` | 5557 | ZMQ PUB port |
+| `WIDTH` | 640 | Video width |
+| `HEIGHT` | 480 | Video height |
+| `FPS` | 30 | Color/depth frame rate |
+| `JPEG_QUALITY` | 85 | RGB compression quality |
+| `ACCEL_HZ` | 250 | Accelerometer rate |
+| `GYRO_HZ` | 200 | Gyroscope rate |
 
-1. **Allow Display Access:**
-On your host machine (not in Docker), run this command once per session to allow the container to draw windows on your screen.
-    ```bash
-    xhost +local:docker
-    ```
+## Why not ROS 2?
 
-2. **Launch RViz:**
-Enter the running container and launch RViz.
-    ```bash
-    docker exec -it l515-pub bash
-    source /opt/ros/galactic/setup.bash
-    rviz2
-    ```
+An earlier iteration of this container ran `ros-galactic-realsense2-camera`. That was removed because:
 
-3. **Configure RViz:**
+- RTAB-Map (the SLAM backend planned for Lexaire phase 4) has a standalone C++ API; `rtabmap_ros` is a thin wrapper and not required.
+- ROS 2 + DDS is heavy on the Pi for a single sensor publisher.
+- Bare ZMQ is ~100 lines of code, no daemon, and gives us full control over the wire format.
 
-    1. Set Fixed Frame: In the "Global Options" panel, change the Fixed Frame from map to camera_link. The status should turn to "OK".
-    2. Add PointCloud2 Display: Click the Add button at the bottom of the "Displays" panel.
-    3. Choose the PointCloud2 display type and click OK.
-    4. In the new PointCloud2 display options, set the Topic to /camera/depth/color/points.
+## Depth alignment
 
-You should now see the live, colored 3D point cloud from your L515 camera.
+Depth is aligned to the color stream server-side (`rs.align(rs.stream.color)`) so subscribers can use pixel coordinates from the RGB frame to index directly into the depth frame. Intrinsics published with each depth frame are the color intrinsics.
+
+## L515 notes
+
+The Intel RealSense L515 is officially discontinued. This container pins `librealsense` to `v2.54.2`, which is the last release with reliable L515 support. The L515 is also IR-based, so it only works indoors / away from direct sunlight. For outdoor operation, swap to a D435i or similar (and repin `librealsense` to a current version).

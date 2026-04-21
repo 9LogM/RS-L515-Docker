@@ -1,12 +1,19 @@
 services:
   l515-pub:
     build: .
-    container_name: l515-pub
+    container_name: lexaire-l515-pub
+    restart: unless-stopped
     privileged: true
-    tty: true
+    network_mode: host
     environment:
-      - DISPLAY=$DISPLAY
-      - QT_X11_NO_MITSHM=1
+      - RGB_PORT=${RGB_PORT:-5555}
+      - DEPTH_PORT=${DEPTH_PORT:-5556}
+      - IMU_PORT=${IMU_PORT:-5557}
+      - WIDTH=${WIDTH:-640}
+      - HEIGHT=${HEIGHT:-480}
+      - FPS=${FPS:-30}
+      - JPEG_QUALITY=${JPEG_QUALITY:-85}
+      - ACCEL_HZ=${ACCEL_HZ:-250}
+      - GYRO_HZ=${GYRO_HZ:-200}
     volumes:
       - /dev:/dev
-      - /tmp/.X11-unix:/tmp/.X11-unix:rw
