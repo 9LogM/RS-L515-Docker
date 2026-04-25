@@ -48,11 +48,9 @@ All optional; sensible defaults baked in.
 
 ## Why not ROS 2?
 
-An earlier iteration of this container ran `ros-galactic-realsense2-camera`. That was removed because:
-
-- RTAB-Map (the SLAM backend planned for Lexaire phase 4) has a standalone C++ API; `rtabmap_ros` is a thin wrapper and not required.
+- RTAB-Map (Lexaire's SLAM backend) has a standalone C++ API; `rtabmap_ros` is a thin wrapper, not required.
 - ROS 2 + DDS is heavy on the Pi for a single sensor publisher.
-- Bare ZMQ is ~100 lines of code, no daemon, and gives us full control over the wire format.
+- Bare ZMQ is ~100 lines, no daemon, and the wire format stays in our control.
 
 ## Depth alignment
 
